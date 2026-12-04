@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>СпортМаркет</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#1b1f24;--mu:#6b7280;--ac:#16a34a;--bd:#e3e6ea;--dn:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--bd)}
+header h1{font-size:18px;margin:0 auto 0 0}
+button{font:inherit;cursor:pointer;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:6px 12px;border-radius:8px}
+button.on,button.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+button.del{color:var(--dn)}
+button:disabled{opacity:.5;cursor:default}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--mu)}
+main{max-width:960px;margin:0 auto;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}
+.mu{color:var(--mu);font-size:13px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+input,select{width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;font:inherit;margin:4px 0}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+td,th{padding:8px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+.wrap{overflow-x:auto}
+.auth{max-width:340px;margin:40px auto}
+.err{color:var(--dn);min-height:20px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🏅 СпортМаркет</h1>
+  <span class="badge" id="role"></span>
+  <nav id="nav" style="display:flex;gap:6px;flex-wrap:wrap"></nav>
+</header>
+<main id="app"></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rub = n => new Intl.NumberFormat('ru-RU').format(n) + ' ₽';
+
+const S = {
+  token: localStorage.getItem('token'),
+  user: JSON.parse(localStorage.getItem('user') || 'null'),
+  view: 'shop', products: [], orders: [], cart: {}, editing: null, filter: '', authErr: ''
+};
+const isAdmin = () => S.user?.role === 'admin';
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && S.token) { setUser(null, null); }
+  if (!r.ok) throw new Error(data.error || 'Ошибка ' + r.status);
+  return data;
+}
+function setUser(token, user) {
+  S.token = token; S.user = user;
+  token ? (localStorage.setItem('token', token), localStorage.setItem('user', JSON.stringify(user)))
+        : (localStorage.removeItem('token'), localStorage.removeItem('user'));
+  S.cart = {}; S.view = 'shop'; S.orders = [];
+  load();
+}
+async function load() {
+  S.products = await api('products');
+  if (S.user) S.orders = await api('orders').catch(() => []);
+  render();
+}
+
+function renderNav() {
+  const tabs = [['shop', 'Каталог']];
+  if (S.user) {
+    tabs.push(['cart', 'Корзина (' + Object.values(S.cart).reduce((a, b) => a + b, 0) + ')']);
+    if (isAdmin()) tabs.push(['products', 'Товары'], ['orders', 'Все заказы']);
+    else tabs.push(['orders', 'Мои заказы']);
+  }
+  $('#nav').innerHTML = tabs.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-v="${k}">${l}</button>`).join('') +
+    (S.user ? `<button data-act="logout">Выйти (${esc(S.user.username)})</button>` : `<button class="pri" data-v="login">Войти</button>`);
+  $('#role').textContent = S.user ? (isAdmin() ? 'администратор' : 'покупатель') : 'гость';
+}
+
+function render() {
+  renderNav();
+  const a = $('#app'), v = S.view;
+  if (v === 'login') {
+    a.innerHTML = `<div class="card auth"><b>Вход / регистрация</b>
+      <input id="u" placeholder="Логин"><input id="p" type="password" placeholder="Пароль">
+      <div class="err">${esc(S.authErr)}</div>
+      <div class="row"><button class="pri" data-act="login">Войти</button><button data-act="register">Регистрация</button></div>
+      <div class="mu">Админ: admin / admin123</div></div>`;
+  } else if (v === 'shop') {
+    const cats = [...new Set(S.products.map(p => p.category).filter(Boolean))];
+    const list = S.filter ? S.products.filter(p => p.category === S.filter) : S.products;
+    a.innerHTML = `<div style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap">
+      <button class="${!S.filter ? 'on' : ''}" data-f="">Все</button>
+      ${cats.map(c => `<button class="${S.filter === c ? 'on' : ''}" data-f="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+      <div class="grid">${list.map(p => `<div class="card"><b>${esc(p.name)}</b>
+        <span class="mu">${esc(p.category)} · ${esc(p.description)}</span>
+        <div>${rub(p.price)} <span class="mu">· в наличии: ${p.stock}</span></div>
+        <div class="row"><button class="pri" data-add="${p.id}" ${p.stock > 0 ? '' : 'disabled'}>В корзину</button></div></div>`).join('') || '<p class="mu">Товаров нет.</p>'}</div>`;
+  } else if (v === 'cart') {
+    const items = Object.entries(S.cart).map(([id, q]) => ({ p: S.products.find(x => x.id == id), q })).filter(x => x.p);
+    const tot = items.reduce((s, x) => s + x.p.price * x.q, 0);
+    a.innerHTML = items.length ? `<div class="wrap"><table>${items.map(x => `<tr><td>${esc(x.p.name)}</td>
+      <td><button data-dec="${x.p.id}">−</button> ${x.q} <button data-add="${x.p.id}">+</button></td>
+      <td>${rub(x.p.price * x.q)}</td><td><button class="del" data-rm="${x.p.id}">✕</button></td></tr>`).join('')}</table></div>
+      <p><b>Итого: ${rub(tot)}</b></p><button class="pri" data-act="order">Оформить заказ</button>` : '<p class="mu">Корзина пуста.</p>';
+  } else if (v === 'products' && isAdmin()) {
+    const e = S.editing || {};
+    a.innerHTML = `<div class="card" style="margin-bottom:16px"><b>${e.id ? 'Редактировать товар' : 'Новый товар'}</b>
+      <input id="f-name" placeholder="Название" value="${esc(e.name)}">
+      <input id="f-cat" placeholder="Категория" value="${esc(e.category)}">
+      <input id="f-desc" placeholder="Описание" value="${esc(e.description)}">
+      <input id="f-price" type="number" step="0.01" min="0" placeholder="Цена" value="${esc(e.price)}">
+      <input id="f-stock" type="number" min="0" placeholder="Остаток" value="${esc(e.stock)}">
+      <div class="row"><button class="pri" data-act="save">Сохранить</button>${e.id ? '<button data-act="cancel">Отмена</button>' : ''}</div></div>
+      <div class="wrap"><table><tr><th>Название</th><th>Категория</th><th>Цена</th><th>Остаток</th><th></th></tr>
+      ${S.products.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.category)}</td><td>${rub(p.price)}</td><td>${p.stock}</td>
+      <td><button data-edit="${p.id}">✎</button> <button class="del" data-del="${p.id}">🗑</button></td></tr>`).join('')}</table></div>`;
+  } else if (v === 'orders') {
+    const sts = ['новый', 'в обработке', 'отправлен', 'выполнен'];
+    a.innerHTML = S.orders.length ? `<div class="wrap"><table><tr><th>№</th>${isAdmin() ? '<th>Клиент</th>' : ''}<th>Дата</th><th>Состав</th><th>Сумма</th><th>Статус</th>${isAdmin() ? '<th></th>' : ''}</tr>
+      ${S.orders.map(o => `<tr><td>${o.id}</td>${isAdmin() ? `<td>${esc(o.username)}</td>` : ''}<td>${esc(o.created_at)}</td>
+      <td>${o.items.map(i => esc(i.name) + ' ×' + i.qty).join('<br>')}</td><td>${rub(o.total)}</td>
+      <td>${isAdmin() ? `<select data-st="${o.id}">${sts.map(s => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>` : esc(o.status)}</td>
+      ${isAdmin() ? `<td><button class="del" data-delo="${o.id}">🗑</button></td>` : ''}</tr>`).join('')}</table></div>` : '<p class="mu">Заказов нет.</p>';
+  }
+}
+
+document.addEventListener('change', async e => {
+  if (e.target.dataset.st) {
+    try { await api('orders/' + e.target.dataset.st, 'PUT', { status: e.target.value }); } catch (x) { alert(x.message); }
+  }
+});
+
+document.addEventListener('click', async ev => {
+  const t = ev.target.closest('button'); if (!t) return; const d = t.dataset;
+  try {
+    if (d.v) { S.view = d.v; S.editing = null; S.authErr = ''; }
+    else if (d.f !== undefined) S.filter = d.f;
+    else if (d.add) {
+      if (!S.user) { S.view = 'login'; }
+      else S.cart[d.add] = (S.cart[d.add] || 0) + 1;
+    }
+    else if (d.dec) { if (--S.cart[d.dec] <= 0) delete S.cart[d.dec]; }
+    else if (d.rm) delete S.cart[d.rm];
+    else if (d.edit) S.editing = S.products.find(p => p.id == d.edit);
+    else if (d.del) { if (confirm('Удалить товар?')) { await api('products/' + d.del, 'DELETE'); await load(); } }
+    else if (d.delo) { if (confirm('Удалить заказ?')) { await api('orders/' + d.delo, 'DELETE'); await load(); } }
+    else if (d.act === 'cancel') S.editing = null;
+    else if (d.act === 'logout') { await api('logout', 'POST').catch(() => {}); setUser(null, null); return; }
+    else if (d.act === 'login' || d.act === 'register') {
+      try {
+        const r = await api(d.act, 'POST', { username: $('#u').value, password: $('#p').value });
+        setUser(r.token, r.user); return;
+      } catch (x) { S.authErr = x.message; }
+    }
+    else if (d.act === 'save') {
+      const body = { name: $('#f-name').value.trim(), category: $('#f-cat').value.trim(), description: $('#f-desc').value.trim(),
+        price: $('#f-price').value, stock: $('#f-stock').value };
+      if (S.editing?.id) await api('products/' + S.editing.id, 'PUT', body); else await api('products', 'POST', body);
+      S.editing = null; await load();
+    }
+    else if (d.act === 'order') {
+      const items = Object.entries(S.cart).map(([product_id, qty]) => ({ product_id, qty }));
+      await api('orders', 'POST', { items });
+      S.cart = {}; S.view = 'orders'; await load(); alert('Заказ оформлен!');
+    }
+  } catch (x) { alert(x.message); }
+  render();
+});
+
+load();
+</script>
+</body>
+</html>
